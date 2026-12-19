@@ -40,7 +40,7 @@ export function resultMessage({ id, language, result, status = 'done', note, tru
   ];
   const notes = [];
   if (body.cut) notes.push('번역 결과가 너무 길어 뒷부분은 표시하지 못했습니다. / The translation is too long to show in full.');
-  if (truncated) notes.push('원문이 1만 2천 자를 넘어 앞부분만 번역했습니다. / Long message: only the first 12,000 characters were translated.');
+  if (truncated) notes.push('원문이 4만 자를 넘어 앞부분만 번역했습니다. / Very long message: only the first 40,000 characters were translated.');
   if (note) notes.push(note);
   if (notes.length) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: notes.join('\n') }] });
   blocks.push({

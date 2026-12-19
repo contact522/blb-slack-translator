@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { registerHandlers, loadContext, SHORTCUT_ID } from '../src/handlers.mjs';
+import { registerHandlers, loadContext, SHORTCUT_ID, mapLimit, failureMessage, CHUNK_CONCURRENCY } from '../src/handlers.mjs';
 import { PREF_CALLBACK_ID, ACTION_RETRANSLATE, ACTION_CHANGE_DEFAULT } from '../src/views.mjs';
 import { createRateLimiter } from '../src/core.mjs';
 import { createMemoryPrefStore, createPrefStore, createMemorySavedStore } from '../src/prefs.mjs';
@@ -594,4 +594,43 @@ test('조각 하나라도 번역에 실패하면 일부만 보내지 않고 실�
   await shortcut(app, client, shortcutBody({ ts: '4.0', text: '한'.repeat(5000) }));
   const eph = client.calls.find((c) => c[0] === 'ephemeral')[1];
   assert.match(text(eph), /Translation failed/);
+});
+
+test('mapLimit: 동시에 limit 개까지만 돌리고 결과 순서는 원래대로', async () => {
+  let running = 0;
+  let peak = 0;
+  const out = await mapLimit([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+    running += 1; peak = Math.max(peak, running);
+    await new Promise((r) => setTimeout(r, 5 * (8 - n)));
+    running -= 1;
+    return n * 10;
+  });
+  assert.deepEqual(out, [10, 20, 30, 40, 50, 60, 70]);
+  assert.ok(peak <= 3);
+});
+
+test('12000자가 넘는 긴 글(3만 자)도 자르지 않고 번역하며, 동시 요청은 제한한다', async () => {
+  let running = 0;
+  let peak = 0;
+  let count = 0;
+  const { app, prefs } = setup({
+    translate: async (a) => { running += 1; peak = Math.max(peak, running); count += 1; await new Promise((r) => setTimeout(r, 2)); running -= 1; return a.text.slice(0, 1); },
+  });
+  prefs.set('U1', 'en');
+  const source = Array.from({ length: 30 }, (_, i) => `${i % 10}${'한'.repeat(999)}`).join('\n');
+  const client = fakeClient();
+  await shortcut(app, client, shortcutBody({ ts: '5.0', text: source }));
+  assert.ok(count >= 15);
+  assert.ok(peak <= CHUNK_CONCURRENCY);
+  const eph = client.calls.find((c) => c[0] === 'ephemeral')[1];
+  assert.doesNotMatch(text(eph), /앞부분만/);
+});
+
+test('실패 안내는 원인별로 다르다', () => {
+  assert.match(failureMessage('quota'), /크레딧/);
+  assert.match(failureMessage('rate_limited'), /몰려/);
+  assert.match(failureMessage('network: TimeoutError'), /서버/);
+  assert.match(failureMessage('http 503'), /서버/);
+  assert.match(failureMessage('rejected output'), /올바르지/);
+  assert.match(failureMessage('http 401'), /Translation failed/);
 });

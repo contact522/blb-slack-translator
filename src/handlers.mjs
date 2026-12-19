@@ -21,10 +21,45 @@ import {
 } from './views.mjs';
 
 export const SHORTCUT_ID = 'translate_message';
-// 원문 상한. 4000자에서 12000자로 올렸다(2026-11-24 대표 요청: 긴 글이 잘림).
-// 긴 원문은 CHUNK_CHARS 단위로 나눠 동시에 번역한다. 한 번에 보내면 응답이 길어져 30초 제한에 걸릴 수 있어서다.
-export const MAX_SOURCE_CHARS = 12000;
+// 원문 상한. 4000자 → 12000자(2026-11-24) → 40000자(2026-12-19 대표 요청: 긴 글이 또 잘림).
+// 40000자는 Slack 메시지 하나의 최대 길이라서 사실상 어떤 글도 잘리지 않는다.
+// 긴 원문은 CHUNK_CHARS 단위로 나눠 번역한다. 한 번에 보내면 응답이 길어져 30초 제한에 걸릴 수 있어서다.
+// 조각을 한꺼번에 다 보내면 OpenAI 분당 한도에 걸리므로 CHUNK_CONCURRENCY 개씩만 동시에 보낸다(순서는 유지).
+export const MAX_SOURCE_CHARS = 40000;
 export const CHUNK_CHARS = 2000;
+export const CHUNK_CONCURRENCY = 4;
+
+// items 를 limit 개씩만 동시에 처리하고 결과는 원래 순서로 돌려준다. 하나라도 실패하면 바로 실패한다.
+export async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+// 번역이 실패했을 때 사용자에게 보일 안내. 원인별로 다르게 말해 «잠시 뒤 다시» 만 반복하지 않게 한다(2026-12-19 대표 요청).
+export function failureMessage(code) {
+  if (code === 'quota') {
+    return '번역 크레딧이 소진되어 지금은 번역할 수 없습니다. 관리자에게 알려 주세요. / Translation credit is used up. Please tell the admin.';
+  }
+  if (code === 'rate_limited') {
+    return '지금 번역 요청이 몰려 잠시 막혔습니다. 1~2분 뒤 🌐 를 다시 눌러 주세요. / Too many requests right now. Please press 🌐 again in 1–2 minutes.';
+  }
+  if (/^network|^http 5/.test(code)) {
+    return '번역 서버 응답이 늦거나 연결이 끊겼습니다. 잠시 뒤 🌐 를 다시 눌러 주세요. / The translation server is slow or unreachable. Please press 🌐 again shortly.';
+  }
+  if (code === 'rejected output') {
+    return '번역 결과가 올바르지 않아 보여 보내지 않았습니다. 🌐 를 한 번 더 눌러 주세요. / The result looked invalid and was withheld. Please press 🌐 once more.';
+  }
+  return '번역에 실패했습니다. 계속되면 관리자에게 알려 주세요. / Translation failed. If it keeps happening, please tell the admin.';
+}
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_MAX = 2000;
 // 같은 메시지·같은 언어는 다시 번역하지 않고 저장된 결과를 보여 준다(비용 0, 즉시).
@@ -152,7 +187,7 @@ export function registerHandlers(app, {
       // 조각마다 따로 번역하고 원래 사이에 있던 줄바꿈을 되살려 잇는다(번역기는 앞뒤 공백을 지운다).
       // 하나라도 실패하면 전체를 실패로 본다(일부만 번역된 글을 완성본처럼 보이지 않게).
       const chunks = splitText(entry.text, CHUNK_CHARS);
-      const outs = await Promise.all(chunks.map((c) => translate({ text: c, targetCode: language, context })));
+      const outs = await mapLimit(chunks, CHUNK_CONCURRENCY, (c) => translate({ text: c, targetCode: language, context }));
       const result = outs.map((o, i) => (i < outs.length - 1 ? o + (chunks[i].match(/\s*$/)[0] || ' ') : o)).join('');
       const note = context.length ? `스레드 앞 메시지 ${context.length}개를 참고했습니다. / Used ${context.length} earlier thread message(s).` : null;
       const out = { status: 'done', result, note };
@@ -160,11 +195,7 @@ export function registerHandlers(app, {
       return out;
     } catch (err) {
       logger.error(`번역 실패: ${err.message}`);
-      // 번역 크레딧이 바닥난 경우는 «잠시 뒤 다시» 해도 소용없으니 관리자에게 알리게 안내한다.
-      if (err.message === 'quota') {
-        return { status: 'error', result: '번역 크레딧이 소진되어 지금은 번역할 수 없습니다. 관리자에게 알려 주세요. / Translation credit is used up; please tell the admin.' };
-      }
-      return { status: 'error', result: '번역에 실패했습니다. 잠시 뒤 다시 시도해 주세요. / Translation failed; please try again.' };
+      return { status: 'error', result: failureMessage(err.message) };
     }
   }
 
