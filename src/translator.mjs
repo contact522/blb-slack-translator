@@ -54,7 +54,10 @@ export function createOpenAITranslator({
 
       const code = data?.error?.code ?? data?.error?.type ?? '';
       if (res.status !== 429) throw new TranslationError(`http ${res.status} ${code}`.trim());
-      if (/insufficient_quota|billing|usage_limit/i.test(code)) throw new TranslationError('quota');
+      // 2026-12-19 크레딧이 바닥나 code 가 credit_balance_exhausted 로 왔는데(type 은 insufficient_quota)
+      // 예전 정규식에 안 걸려 «rate_limited» 로 잘못 분류되고 헛재시도만 했다. code·type 을 모두 보고 크레딧 소진 계열을 한꺼번에 잡는다.
+      const kind = `${data?.error?.code ?? ''} ${data?.error?.type ?? ''}`;
+      if (/insufficient_quota|credit_balance_exhausted|billing|usage_limit/i.test(kind)) throw new TranslationError('quota');
       if (attempt === 2) throw new TranslationError('rate_limited');
       await sleep(1200 * 2 ** attempt);
     }

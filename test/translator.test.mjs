@@ -37,6 +37,15 @@ test('HTTP 오류·한도 초과는 TranslationError, 429 는 재시도한다', 
   });
   await assert.rejects(quota({ text: 'a', targetCode: 'en' }), /quota/);
 
+  // 크레딧 소진: code=credit_balance_exhausted / type=insufficient_quota. 재시도 없이 quota 로 끝나야 한다.
+  let creditCalls = 0;
+  const credit = createOpenAITranslator({
+    apiKey: 'k', model: 'm', sleep: async () => {},
+    fetchImpl: async () => { creditCalls += 1; return { ok: false, status: 429, json: async () => ({ error: { type: 'insufficient_quota', code: 'credit_balance_exhausted' } }) }; },
+  });
+  await assert.rejects(credit({ text: 'a', targetCode: 'en' }), /quota/);
+  assert.equal(creditCalls, 1);
+
   let calls = 0;
   const flaky = createOpenAITranslator({
     apiKey: 'k', model: 'm', sleep: async () => {},

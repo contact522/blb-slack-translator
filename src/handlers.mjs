@@ -160,6 +160,10 @@ export function registerHandlers(app, {
       return out;
     } catch (err) {
       logger.error(`번역 실패: ${err.message}`);
+      // 번역 크레딧이 바닥난 경우는 «잠시 뒤 다시» 해도 소용없으니 관리자에게 알리게 안내한다.
+      if (err.message === 'quota') {
+        return { status: 'error', result: '번역 크레딧이 소진되어 지금은 번역할 수 없습니다. 관리자에게 알려 주세요. / Translation credit is used up; please tell the admin.' };
+      }
       return { status: 'error', result: '번역에 실패했습니다. 잠시 뒤 다시 시도해 주세요. / Translation failed; please try again.' };
     }
   }
