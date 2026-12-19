@@ -177,7 +177,9 @@ export function createRateLimiter({ perUserPerMinute, perDay, now = () => Date.n
   return {
     // cost: 이번 요청이 실제로 부를 번역 API 횟수(조각 수). 기본 1.
     // 긴 글은 조각마다 API 를 부르므로 조각 수만큼 센다(2026-12-19 보안 검토: 4만 자 글 1건 = API 20번이 한도에 1로만 잡혔다).
-    // 한 번에 분당 한도보다 많이 쓰면 영원히 못 하므로, 한 요청의 비용은 분당 한도까지만 센다.
+    // - 하루 전체 한도: 실제 호출 수(cost) 그대로 센다. 남은 몫보다 크면 거절.
+    // - 분당 한도: 그 사람의 최근 1분이 비어 있으면 cost 가 한도보다 커도 한 번은 허용한다(안 그러면 긴 글은 영원히 번역 불가).
+    //   대신 창을 가득 채워(분당 한도만큼 기록) 곧바로 또 누르는 것은 막는다.
     check(userId, cost = 1) {
       const t = now();
       const today = new Date(t).toISOString().slice(0, 10);
@@ -185,15 +187,15 @@ export function createRateLimiter({ perUserPerMinute, perDay, now = () => Date.n
         day = today;
         dayCount = 0;
       }
-      const units = Math.max(1, Math.min(Math.floor(cost) || 1, perUserPerMinute, perDay));
+      const units = Math.max(1, Math.floor(cost) || 1);
       if (dayCount + units > perDay) return { ok: false, reason: 'day' };
 
       const recent = (userHits.get(userId) ?? []).filter((x) => t - x < 60_000);
-      if (recent.length + units > perUserPerMinute) {
+      if (recent.length > 0 && recent.length + units > perUserPerMinute) {
         userHits.set(userId, recent);
         return { ok: false, reason: 'user' };
       }
-      for (let i = 0; i < units; i += 1) recent.push(t);
+      for (let i = 0; i < Math.min(units, perUserPerMinute); i += 1) recent.push(t);
       userHits.set(userId, recent);
       dayCount += units;
       return { ok: true };

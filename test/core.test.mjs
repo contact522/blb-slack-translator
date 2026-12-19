@@ -73,20 +73,21 @@ test('호출 제한은 사용자별 분당, 전체 일일 한도를 지킨다', 
   assert.equal(lim.check('U1').ok, true);
 });
 
-test('호출 제한은 조각 수(cost)만큼 센다. 한 요청 비용은 분당 한도까지만 센다', () => {
+test('호출 제한은 조각 수(cost)만큼 센다. 하루 한도는 실제 호출 수로, 분당 한도는 빈 창이면 한 번 허용', () => {
   let t = Date.parse('2026-09-29T00:00:00Z');
-  const lim = createRateLimiter({ perUserPerMinute: 10, perDay: 35, now: () => t });
+  const lim = createRateLimiter({ perUserPerMinute: 10, perDay: 40, now: () => t });
   assert.equal(lim.check('U1', 6).ok, true);
   assert.deepEqual(lim.check('U1', 6), { ok: false, reason: 'user' });
-  assert.equal(lim.check('U1', 4).ok, true);
-  // 20조각짜리 글도 분당 한도(10)까지만 세어 한 번은 번역된다. 곧바로 또 누르면 막힌다.
+  assert.equal(lim.check('U1', 4).ok, true); // 하루 10 사용
+  // 20조각짜리 글: 창이 비어 있으면 한 번은 되지만 하루 한도에는 20 이 그대로 잡힌다. 곧바로 또 누르면 막힌다.
   t += 61_000;
-  assert.equal(lim.check('U1', 20).ok, true);
+  assert.equal(lim.check('U1', 20).ok, true); // 하루 30 사용
   assert.deepEqual(lim.check('U1', 1), { ok: false, reason: 'user' });
-  // 하루 전체 한도도 조각 수로 줄어든다(10+10+10=30 사용, 남은 5 < 비용 10).
+  // 하루 전체 한도: 30 사용, 남은 10.
   t += 61_000;
-  assert.equal(lim.check('U2', 10).ok, true);
-  assert.deepEqual(lim.check('U3', 10), { ok: false, reason: 'day' });
+  assert.deepEqual(lim.check('U2', 11), { ok: false, reason: 'day' });
+  assert.equal(lim.check('U2', 10).ok, true); // 하루 40 사용
+  assert.deepEqual(lim.check('U3', 1), { ok: false, reason: 'day' });
 });
 
 test('원문이 이미 받을 언어인지 글자 체계로 알아본다(한국어·태국어만, 중국어·라틴 문자는 판단 안 함)', async () => {
