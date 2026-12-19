@@ -73,6 +73,22 @@ test('호출 제한은 사용자별 분당, 전체 일일 한도를 지킨다', 
   assert.equal(lim.check('U1').ok, true);
 });
 
+test('호출 제한은 조각 수(cost)만큼 센다. 한 요청 비용은 분당 한도까지만 센다', () => {
+  let t = Date.parse('2026-09-29T00:00:00Z');
+  const lim = createRateLimiter({ perUserPerMinute: 10, perDay: 35, now: () => t });
+  assert.equal(lim.check('U1', 6).ok, true);
+  assert.deepEqual(lim.check('U1', 6), { ok: false, reason: 'user' });
+  assert.equal(lim.check('U1', 4).ok, true);
+  // 20조각짜리 글도 분당 한도(10)까지만 세어 한 번은 번역된다. 곧바로 또 누르면 막힌다.
+  t += 61_000;
+  assert.equal(lim.check('U1', 20).ok, true);
+  assert.deepEqual(lim.check('U1', 1), { ok: false, reason: 'user' });
+  // 하루 전체 한도도 조각 수로 줄어든다(10+10+10=30 사용, 남은 5 < 비용 10).
+  t += 61_000;
+  assert.equal(lim.check('U2', 10).ok, true);
+  assert.deepEqual(lim.check('U3', 10), { ok: false, reason: 'day' });
+});
+
 test('원문이 이미 받을 언어인지 글자 체계로 알아본다(한국어·태국어만, 중국어·라틴 문자는 판단 안 함)', async () => {
   const { isAlreadyIn, isWrongScript } = await import('../src/core.mjs');
   const notice = '[공지] 10/5(월) BLB 시스템 이전 및 점검 안내\n- 14:30 (TH/VN 12:30, MY 13:30): 기존 시스템 입력 중지\n접속 주소: <https://blbsaas.com|blbsaas.com>';

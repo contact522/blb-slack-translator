@@ -172,7 +172,9 @@ export function registerHandlers(app, {
     const key = doneKey(entry, language);
     const saved = reuse(key);
     if (saved) return saved;
-    const allowed = limiter.check(userId);
+    // 긴 글은 조각마다 API 를 부르므로 한도도 조각 수만큼 센다.
+    const chunks = splitText(entry.text, CHUNK_CHARS);
+    const allowed = limiter.check(userId, chunks.length);
     if (!allowed.ok) {
       return {
         status: 'error',
@@ -186,7 +188,6 @@ export function registerHandlers(app, {
     try {
       // 조각마다 따로 번역하고 원래 사이에 있던 줄바꿈을 되살려 잇는다(번역기는 앞뒤 공백을 지운다).
       // 하나라도 실패하면 전체를 실패로 본다(일부만 번역된 글을 완성본처럼 보이지 않게).
-      const chunks = splitText(entry.text, CHUNK_CHARS);
       const outs = await mapLimit(chunks, CHUNK_CONCURRENCY, (c) => translate({ text: c, targetCode: language, context }));
       const result = outs.map((o, i) => (i < outs.length - 1 ? o + (chunks[i].match(/\s*$/)[0] || ' ') : o)).join('');
       const note = context.length ? `스레드 앞 메시지 ${context.length}개를 참고했습니다. / Used ${context.length} earlier thread message(s).` : null;

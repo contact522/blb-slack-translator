@@ -175,23 +175,27 @@ export function createRateLimiter({ perUserPerMinute, perDay, now = () => Date.n
   let dayCount = 0;
 
   return {
-    check(userId) {
+    // cost: 이번 요청이 실제로 부를 번역 API 횟수(조각 수). 기본 1.
+    // 긴 글은 조각마다 API 를 부르므로 조각 수만큼 센다(2026-12-19 보안 검토: 4만 자 글 1건 = API 20번이 한도에 1로만 잡혔다).
+    // 한 번에 분당 한도보다 많이 쓰면 영원히 못 하므로, 한 요청의 비용은 분당 한도까지만 센다.
+    check(userId, cost = 1) {
       const t = now();
       const today = new Date(t).toISOString().slice(0, 10);
       if (today !== day) {
         day = today;
         dayCount = 0;
       }
-      if (dayCount >= perDay) return { ok: false, reason: 'day' };
+      const units = Math.max(1, Math.min(Math.floor(cost) || 1, perUserPerMinute, perDay));
+      if (dayCount + units > perDay) return { ok: false, reason: 'day' };
 
       const recent = (userHits.get(userId) ?? []).filter((x) => t - x < 60_000);
-      if (recent.length >= perUserPerMinute) {
+      if (recent.length + units > perUserPerMinute) {
         userHits.set(userId, recent);
         return { ok: false, reason: 'user' };
       }
-      recent.push(t);
+      for (let i = 0; i < units; i += 1) recent.push(t);
       userHits.set(userId, recent);
-      dayCount += 1;
+      dayCount += units;
       return { ok: true };
     },
   };
