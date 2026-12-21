@@ -537,6 +537,16 @@ test('원글을 번역하면 결과를 댓글 창 안과 채널의 글 아래 �
   assert.deepEqual(eph.map((e) => e.thread_ts), ['9.0']);
 });
 
+test('「채널로도 전송」한 댓글은 댓글 창 안과 채널의 글 아래 둘 다에 보낸다', async () => {
+  const { app, prefs } = setup();
+  prefs.set('U1', 'ko');
+  const client = fakeClient();
+  await shortcut(app, client, shortcutBody({ ts: '9.6', thread_ts: '9.0', subtype: 'thread_broadcast', text: 'Just to clarify' }));
+  const eph = client.calls.filter((c) => c[0] === 'ephemeral').map((c) => c[1]);
+  assert.deepEqual(eph.map((e) => e.thread_ts), ['9.0', undefined]);
+  assert.ok(eph.every((e) => /번역-ko/.test(text(e))));
+});
+
 test('연결 안 한 사람이 ⋯→번역하면 원글에 번역기 이름의 🌐 를 붙이지 않는다', async () => {
   const { app, prefs } = setup();
   prefs.set('U1', 'ko');
