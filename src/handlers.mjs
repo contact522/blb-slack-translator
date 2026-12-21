@@ -305,7 +305,9 @@ export function registerHandlers(app, {
       // 결과는 항상 그 글의 댓글 창 안에 둔다(대표 요청). 댓글이 없는 글도 자기 ts 를 스레드로 쓴다.
       threadTs: message.thread_ts ?? message.ts ?? null,
       // 댓글(스레드 답글)인가. 원글이면 결과를 채널의 글 아래에도 넣는다(deliverResult).
-      isReply: Boolean(message.thread_ts && message.thread_ts !== message.ts),
+      // 「채널(다이렉트 메시지)로도 전송」한 댓글(thread_broadcast)은 채널에도 사본이 보이므로 원글처럼
+      // 채널 쪽에도 넣는다(대표 요청 2026-12-21: Mo HR 의 DM 댓글 번역이 DM 창 아래에 안 떴다).
+      isReply: Boolean(message.thread_ts && message.thread_ts !== message.ts && message.subtype !== 'thread_broadcast'),
       text: full.slice(0, MAX_SOURCE_CHARS),
       truncated: full.length > MAX_SOURCE_CHARS,
       responseUrl: responseUrl ?? null,
